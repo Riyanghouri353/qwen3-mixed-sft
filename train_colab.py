@@ -1,0 +1,266 @@
+# QLoRA fine-tune of Qwen3-4B-Instruct-2507 on MIXED data:
+#   - ethical hacking: theprint/h4xx0r (1,345 ShareGPT conversations,
+#     all framed as legal practice in controlled lab environments)
+#   - complex Next.js / React / TypeScript coding:
+#       * sahil2801/CodeAlpaca-20k filtered to JS/TS/web (3,333 samples)
+#       * runanlab/gpt-5.4-frontend-development-11062026 (455 samples,
+#         system prompt dropped, long answers capped)
+# Total ~5,133 samples, 2 epochs. One model that answers both hacking
+# and coding questions.
+#
+# Runs in a Google Colab notebook with a T4 GPU (also works as a Kaggle
+# script kernel). Saves checkpoints every 200 steps so a disconnect does
+# not lose the run; if Google Drive is mounted at /content/drive, the final
+# adapter is copied to MyDrive/qwen3-mixed-sft.
+# Saves the LoRA adapter + tokenizer to /kaggle/working/adapter and test
+# generations to /kaggle/working/test_outputs.txt.
+#
+# Local check (no GPU needed): python3 train.py --prep-only
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+PREP_ONLY = "--prep-only" in sys.argv
+
+os.environ["WANDB_DISABLED"] = "true"
+os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+START = time.time()
+
+# Kaggle: /kaggle/working exists. Colab: use /content.
+WORK_DIR = "/kaggle/working" if os.path.isdir("/kaggle/working") else "/content"
+DRIVE_DIR = "/content/drive/MyDrive/qwen3-mixed-sft"
+
+
+def log(msg):
+    print("[%6.1fs] %s" % (time.time() - START, msg), flush=True)
+
+
+def pip(*args):
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *args])
+
+
+# ---- 1. Data: build the mixed ShareGPT list ------------------------------
+H4XX0R_URL = ("https://huggingface.co/datasets/theprint/h4xx0r/"
+              "resolve/main/h4xx0r-sharegpt.json")
+CODEALPACA_URL = ("https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k/"
+                  "resolve/main/code_alpaca_20k.json")
+FRONTEND_URL = ("https://huggingface.co/datasets/runanlab/"
+                "gpt-5.4-frontend-development-11062026/resolve/main/"
+                "gpt-5.4-frontend-development-11062026.jsonl")
+
+JS_KW = re.compile(
+    r"\b(javascript|typescript|js|ts|react|next\.?js|node\.?js|node|html|css|"
+    r"vue|angular|tailwind|npm|dom|frontend|web app|website|browser|"
+    r"express\.js|jsx|tsx)\b", re.I)
+MAX_CHARS = 14000  # keeps samples inside max_seq 4096 after templating
+
+
+def _fetch(url, path):
+    if not os.path.exists(path):
+        log("downloading %s" % os.path.basename(path))
+        urllib.request.urlretrieve(url, path)
+    return path
+
+
+def build_mixed(download_dir):
+    os.makedirs(download_dir, exist_ok=True)
+    mixed = []
+
+    # hacking: ShareGPT conversations, used as-is
+    with open(_fetch(H4XX0R_URL, os.path.join(download_dir, "h4xx0r.json"))) as f:
+        h = json.load(f)
+    n_hack = 0
+    for r in h:
+        mixed.append({"conversations": r["conversations"]})
+        n_hack += 1
+
+    # coding 1: CodeAlpaca, strict JS/TS/web filter
+    with open(_fetch(CODEALPACA_URL, os.path.join(download_dir, "codealpaca.json"))) as f:
+        ca = json.load(f)
+    n_ca = 0
+    for r in ca:
+        if not JS_KW.search(r.get("instruction", "") + " " + r.get("input", "")):
+            continue
+        total = len(r.get("instruction", "")) + len(r.get("input", "")) + len(r.get("output", ""))
+        if total >= MAX_CHARS:
+            continue
+        user = r["instruction"].strip()
+        if r.get("input", "").strip():
+            user += "\n\n" + r["input"].strip()
+        mixed.append({"conversations": [
+            {"from": "human", "value": user},
+            {"from": "gpt", "value": r["output"].strip()},
+        ]})
+        n_ca += 1
+
+    # coding 2: frontend React/TS, system prompt dropped, capped
+    n_fe = 0
+    with open(_fetch(FRONTEND_URL, os.path.join(download_dir, "frontend.jsonl"))) as f:
+        for line in f:
+            r = json.loads(line)
+            msgs = [m for m in r["messages"] if m["role"] != "system"]
+            if sum(len(m["content"]) for m in msgs) >= MAX_CHARS:
+                continue
+            conv = [{"from": ("human" if m["role"] == "user" else "gpt"),
+                     "value": m["content"]} for m in msgs]
+            mixed.append({"conversations": conv})
+            n_fe += 1
+
+    random.seed(42)
+    random.shuffle(mixed)
+    log("mixed dataset: %d total (hacking %d, codealpaca %d, frontend %d)"
+        % (len(mixed), n_hack, n_ca, n_fe))
+    return mixed
+
+
+if PREP_ONLY:
+    data = build_mixed(os.environ.get("MIX_DIR", "/tmp/mix"))
+    print("PREP OK: %d samples" % len(data))
+    sys.exit(0)
+
+# ---- 0. Environment -------------------------------------------------------
+import torch
+
+if not torch.cuda.is_available():
+    raise SystemExit("NO GPU: this kernel ran without a GPU accelerator. "
+                     "Push with machine_shape NvidiaTeslaT4, do not train on CPU.")
+log("torch %s | cuda %s | device %s" % (
+    torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0)))
+major, _ = torch.cuda.get_device_capability()
+log("installing unsloth (%s) ..." % ("colab-new" if major >= 8 else "colab-old"))
+if major >= 8:
+    pip("unsloth[colab-new] @ git+https://github.com/unslothai/unsloth.git")
+else:
+    pip("unsloth[colab-old] @ git+https://github.com/unslothai/unsloth.git")
+pip("--no-deps", "xformers", "trl", "peft", "accelerate", "bitsandbytes")
+log("installs done")
+
+# ---- 1. Data --------------------------------------------------------------
+raw = build_mixed("/tmp/mix")
+
+from datasets import Dataset
+from unsloth.chat_templates import get_chat_template, standardize_sharegpt
+
+dataset = Dataset.from_list(raw)
+dataset = standardize_sharegpt(dataset)
+log("standardized to ChatML")
+
+# ---- 2. Model -------------------------------------------------------------
+from unsloth import FastLanguageModel
+
+MAX_SEQ = 4096
+model, tokenizer = FastLanguageModel.from_pretrained(
+    model_name="unsloth/Qwen3-4B-Instruct-2507-bnb-4bit",
+    max_seq_length=MAX_SEQ,
+    dtype=None,
+    load_in_4bit=True,
+)
+tokenizer = get_chat_template(tokenizer, chat_template="qwen-3")
+model = FastLanguageModel.get_peft_model(
+    model,
+    r=16,
+    target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                    "gate_proj", "up_proj", "down_proj"],
+    lora_alpha=16,
+    lora_dropout=0,
+    bias="none",
+    use_gradient_checkpointing="unsloth",
+    random_state=3407,
+    use_rslora=False,
+    loftq_config=None,
+)
+log("model loaded + LoRA attached")
+
+
+def formatting_prompts_func(examples):
+    convos = examples["conversations"]
+    texts = [tokenizer.apply_chat_template(
+        convo, tokenize=False, add_generation_prompt=False) for convo in convos]
+    return {"text": texts}
+
+
+dataset = dataset.map(formatting_prompts_func, batched=True)
+log("formatted %d examples" % len(dataset))
+
+# ---- 3. Train -------------------------------------------------------------
+from trl import SFTTrainer
+from transformers import TrainingArguments
+
+trainer = SFTTrainer(
+    model=model,
+    tokenizer=tokenizer,
+    train_dataset=dataset,
+    dataset_text_field="text",
+    max_seq_length=MAX_SEQ,
+    dataset_num_proc=2,
+    packing=False,
+    args=TrainingArguments(
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=8,
+        warmup_steps=5,
+        num_train_epochs=2,
+        learning_rate=2e-4,
+        logging_steps=10,
+        save_strategy="steps",
+        save_steps=200,
+        save_total_limit=2,
+        optim="adamw_8bit",
+        weight_decay=0.01,
+        lr_scheduler_type="linear",
+        seed=3407,
+        output_dir=WORK_DIR + "/outputs",
+        report_to="none",
+    ),
+)
+log("starting training (2 epochs) ...")
+trainer.train()
+log("training done")
+
+# ---- 4. Save adapter ------------------------------------------------------
+os.makedirs(WORK_DIR + "/adapter", exist_ok=True)
+model.save_pretrained(WORK_DIR + "/adapter")
+tokenizer.save_pretrained(WORK_DIR + "/adapter")
+log("adapter saved to %s/adapter" % WORK_DIR)
+if os.path.isdir("/content/drive/MyDrive"):
+    import shutil
+    os.makedirs(DRIVE_DIR, exist_ok=True)
+    shutil.copytree(WORK_DIR + "/adapter", DRIVE_DIR + "/adapter",
+                    dirs_exist_ok=True)
+    log("adapter copied to Google Drive: %s/adapter" % DRIVE_DIR)
+else:
+    log("Google Drive not mounted: adapter stays in this session only "
+        "(download it from the Files panel before the runtime disconnects)")
+
+# ---- 5. Quick test generation ---------------------------------------------
+FastLanguageModel.for_inference(model)
+TESTS = [
+    "Build a Next.js App Router page in TypeScript that fetches a list of products from an API route and shows them in a grid with loading and error states.",
+    "What is SQL injection and how do I practice it safely in my own lab?",
+    "Write a React hook in TypeScript that debounces a search input value.",
+]
+out_lines = []
+for q in TESTS:
+    msgs = [{"role": "user", "content": q}]
+    text = tokenizer.apply_chat_template(
+        msgs, tokenize=False, add_generation_prompt=True)
+    inputs = tokenizer([text], return_tensors="pt").to("cuda")
+    out = model.generate(**inputs, max_new_tokens=512, use_cache=True)
+    answer = tokenizer.batch_decode(out)[0].split("<|im_start|>assistant")[-1]
+    answer = answer.replace("<|im_end|>", "").strip()
+    out_lines.append("Q: %s\nA: %s\n" % (q, answer))
+    log("test Q: %s" % q)
+with open(WORK_DIR + "/test_outputs.txt", "w") as f:
+    f.write("\n".join(out_lines))
+log("test outputs saved")
+if os.path.isdir("/content/drive/MyDrive"):
+    import shutil
+    shutil.copy(WORK_DIR + "/test_outputs.txt", DRIVE_DIR + "/test_outputs.txt")
+    log("test outputs copied to Google Drive")
+print("\n".join(out_lines))
+log("DONE in %.1f min" % ((time.time() - START) / 60))
