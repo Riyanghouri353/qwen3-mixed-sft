@@ -132,6 +132,7 @@ if major >= 8:
 else:
     pip("unsloth[colab-old] @ git+https://github.com/unslothai/unsloth.git")
 pip("--no-deps", "xformers", "trl", "peft", "accelerate", "bitsandbytes")
+pip("unsloth_zoo")  # required by unsloth at import time; the 2026-12-03 Colab run crashed without it
 log("installs done")
 
 # ---- 1. Data --------------------------------------------------------------
