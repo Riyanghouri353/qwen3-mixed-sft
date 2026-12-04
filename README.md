@@ -11,10 +11,11 @@ QLoRA fine-tune of `unsloth/Qwen3-4B-Instruct-2507-bnb-4bit` on 5,147 mixed Shar
 copies to Google Drive `MyDrive/rg-1` plus test generations to
 `test_outputs.txt`.
 
-Safety net: every 128 steps (~10% of the run) the newest checkpoint is
-copied to `MyDrive/rg-1` and the previous Drive checkpoint is deleted, so
-only the latest ~10% slice is kept on Drive. If the Colab runtime
-disconnects, re-running the script resumes from that Drive checkpoint
-instead of starting over.
+Safety net: every 128 steps (~10% of the run) the checkpoint is copied
+to `MyDrive/rg-1` as `rg-1-10`, `rg-1-20`, `rg-1-30`, and so on — and ALL
+versions are kept, nothing is ever deleted. If the Colab runtime
+disconnects, re-running the script resumes from the newest Drive version
+instead of starting over. (For a completely fresh run from zero, delete
+the `rg-1-*` folders from Drive first.)
 
 Local dataset check (no GPU needed): `python3 train_colab.py --prep-only` → PREP OK: 5147 samples.

@@ -14,12 +14,13 @@
 #
 # Runs in a Google Colab notebook with a T4 GPU (also works as a Kaggle
 # script kernel). Saves checkpoints every 128 steps (~10% of the run);
-# after each save the newest checkpoint is copied to MyDrive/rg-1 and the
-# previous Drive checkpoint is deleted, so only the newest ~10% slice is
-# kept on Drive. If the runtime disconnects, re-running this script
-# resumes from that Drive checkpoint instead of starting over. When
-# training finishes, the final adapter is copied to MyDrive/rg-1 and the
-# Drive checkpoint is deleted.
+# after each save the checkpoint is copied to MyDrive/rg-1 as rg-1-10,
+# rg-1-20, ... and ALL versions are kept — nothing is ever deleted. If
+# the runtime disconnects, re-running this script resumes from the
+# newest Drive version instead of starting over. (For a completely fresh
+# run from zero, delete the rg-1-* folders from Drive first, otherwise
+# the script picks up from the last saved version.) When training
+# finishes, the final adapter is copied to MyDrive/rg-1/adapter.
 # Saves the LoRA adapter + tokenizer to /kaggle/working/adapter and test
 # generations to /kaggle/working/test_outputs.txt.
 #
@@ -255,15 +256,21 @@ def _drive_mounted():
     return os.path.isdir("/content/drive/MyDrive")
 
 
-def _latest_drive_checkpoint():
-    """Newest checkpoint folder saved on Drive, or None."""
-    cands = []
-    for d in glob.glob(DRIVE_DIR + "/checkpoint-*"):
+def _drive_versions():
+    """All saved rg-1 versions on Drive: [(percent, path), ...]."""
+    vers = []
+    for d in glob.glob(DRIVE_DIR + "/rg-1-*"):
         try:
-            cands.append((int(d.rsplit("-", 1)[1]), d))
+            vers.append((int(d.rsplit("-", 1)[1]), d))
         except ValueError:
             continue
-    return max(cands)[1] if cands else None
+    return sorted(vers)
+
+
+def _latest_drive_checkpoint():
+    """Newest rg-1 version folder saved on Drive, or None."""
+    vers = _drive_versions()
+    return vers[-1][1] if vers else None
 
 
 def _ckpt_step(path):
@@ -274,23 +281,23 @@ def _ckpt_step(path):
 
 
 class DriveCheckpointCallback(TrainerCallback):
-    """After every checkpoint save: copy it to Google Drive and delete
-    the previous Drive checkpoint, so only the newest ~10% slice is kept
-    there. If the runtime disconnects, the next run resumes from it."""
+    """After every checkpoint save: copy it to Google Drive as rg-1-10,
+    rg-1-20, ... and KEEP all versions — nothing is ever deleted. If the
+    runtime disconnects, the next run resumes from the newest version."""
     def on_save(self, args, state, control, **kwargs):
         if not _drive_mounted():
             return
         src = os.path.join(args.output_dir, "checkpoint-%d" % state.global_step)
         if not os.path.isdir(src):
             return
+        total = getattr(state, "max_steps", 0) or 0
+        pct = round(state.global_step * 100 / total) if total else state.global_step
         os.makedirs(DRIVE_DIR, exist_ok=True)
-        dst = os.path.join(DRIVE_DIR, "checkpoint-%d" % state.global_step)
-        log("copying checkpoint-%d to Google Drive ..." % state.global_step)
+        dst = os.path.join(DRIVE_DIR, "rg-1-%d" % pct)
+        log("copying checkpoint-%d to Google Drive as rg-1-%d ..."
+            % (state.global_step, pct))
         shutil.copytree(src, dst, dirs_exist_ok=True)
-        for old in glob.glob(DRIVE_DIR + "/checkpoint-*"):
-            if old != dst:
-                shutil.rmtree(old, ignore_errors=True)
-        log("Drive checkpoint saved: %s (older Drive checkpoints deleted)" % dst)
+        log("Drive version saved: %s (older versions kept)" % dst)
 
 
 trainer = SFTTrainer(
@@ -321,7 +328,7 @@ trainer = SFTTrainer(
     ),
 )
 # Resume: if a previous run died, continue from the newest checkpoint
-# (Drive copy first, else the VM's own copy) instead of starting over.
+# (Drive version first, else the VM's own copy) instead of starting over.
 resume_from = None
 cands = []
 if _drive_mounted():
@@ -330,12 +337,26 @@ if _drive_mounted():
         cands.append(d)
 for d in glob.glob(WORK_DIR + "/outputs/checkpoint-*"):
     cands.append(d)
+
+
+def _resume_step(p):
+    if p.startswith(DRIVE_DIR):
+        # rg-1-<percent> folders: read the real step from trainer_state.json
+        try:
+            with open(os.path.join(p, "trainer_state.json")) as f:
+                return json.load(f).get("global_step", 0)
+        except Exception:
+            return -1
+    return _ckpt_step(p)
+
+
 if cands:
-    best = max(cands, key=_ckpt_step)
-    if _ckpt_step(best) > 0:
+    best = max(cands, key=_resume_step)
+    if _resume_step(best) > 0:
         if best.startswith(DRIVE_DIR):
-            local = os.path.join(WORK_DIR, "outputs", os.path.basename(best))
-            log("restoring Drive checkpoint %s to this machine ..." % best)
+            local = os.path.join(WORK_DIR, "outputs",
+                                 "checkpoint-%d" % _resume_step(best))
+            log("restoring Drive version %s to this machine ..." % best)
             shutil.copytree(best, local, dirs_exist_ok=True)
             best = local
         resume_from = best
@@ -355,11 +376,7 @@ if os.path.isdir("/content/drive/MyDrive"):
     shutil.copytree(WORK_DIR + "/adapter", DRIVE_DIR + "/adapter",
                     dirs_exist_ok=True)
     log("adapter copied to Google Drive: %s/adapter" % DRIVE_DIR)
-    # Training finished: the rolling Drive checkpoint is no longer needed
-    # (a fresh run must not resume from a finished run's checkpoint).
-    for old in glob.glob(DRIVE_DIR + "/checkpoint-*"):
-        shutil.rmtree(old, ignore_errors=True)
-    log("Drive checkpoint cleaned up (final adapter saved)")
+    # All rg-1-<percent> versions stay on Drive — nothing is deleted.
 else:
     log("Google Drive not mounted: adapter stays in this session only "
         "(download it from the Files panel before the runtime disconnects)")
