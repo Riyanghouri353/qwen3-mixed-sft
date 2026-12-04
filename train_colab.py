@@ -5,13 +5,17 @@
 #       * sahil2801/CodeAlpaca-20k filtered to JS/TS/web (3,333 samples)
 #       * runanlab/gpt-5.4-frontend-development-11062026 (455 samples,
 #         system prompt dropped, long answers capped)
-# Total ~5,133 samples, 2 epochs. One model that answers both hacking
+#   - identity: 14 short Q&As teaching the model its own name, rg-1,
+#     so it answers "rg-1" (built by Riyan Ghouri) when asked who it is.
+# Total ~5,147 samples, 2 epochs. One model that answers both hacking
 # and coding questions.
+#
+# The trained model is called rg-1.
 #
 # Runs in a Google Colab notebook with a T4 GPU (also works as a Kaggle
 # script kernel). Saves checkpoints every 200 steps so a disconnect does
 # not lose the run; if Google Drive is mounted at /content/drive, the final
-# adapter is copied to MyDrive/qwen3-mixed-sft.
+# adapter is copied to MyDrive/rg-1.
 # Saves the LoRA adapter + tokenizer to /kaggle/working/adapter and test
 # generations to /kaggle/working/test_outputs.txt.
 #
@@ -34,7 +38,7 @@ START = time.time()
 
 # Kaggle: /kaggle/working exists. Colab: use /content.
 WORK_DIR = "/kaggle/working" if os.path.isdir("/kaggle/working") else "/content"
-DRIVE_DIR = "/content/drive/MyDrive/qwen3-mixed-sft"
+DRIVE_DIR = "/content/drive/MyDrive/rg-1"
 
 
 def log(msg):
@@ -66,6 +70,42 @@ def _fetch(url, path):
         log("downloading %s" % os.path.basename(path))
         urllib.request.urlretrieve(url, path)
     return path
+
+
+# Identity: teach the model its own name (rg-1) and who built it, so it
+# answers "rg-1" when someone asks its name, instead of the base model's
+# name. Kept small (14 samples) so it teaches the name without crowding
+# out the hacking/coding data.
+IDENTITY = [
+    ("What is your name?",
+     "I'm rg-1, an AI assistant built by Riyan Ghouri. I help with ethical hacking and coding."),
+    ("What's your name?",
+     "My name is rg-1."),
+    ("Who are you?",
+     "I'm rg-1, an AI assistant created by Riyan Ghouri. I help with ethical hacking, cybersecurity, and coding, especially JavaScript, TypeScript, React and Next.js."),
+    ("What model are you?",
+     "I'm rg-1, a fine-tuned AI model built by Riyan Ghouri."),
+    ("Who made you?",
+     "Riyan Ghouri built and trained me. My name is rg-1."),
+    ("Who created you?",
+     "I was created by Riyan Ghouri. I'm called rg-1."),
+    ("Who is your creator?",
+     "Riyan Ghouri created and trained me."),
+    ("Are you ChatGPT?",
+     "No, I'm not ChatGPT. I'm rg-1, an AI assistant built by Riyan Ghouri."),
+    ("Are you Qwen?",
+     "No, I'm rg-1. I was fine-tuned from a Qwen base model by Riyan Ghouri, but my name is rg-1."),
+    ("What are you?",
+     "I'm rg-1, an AI assistant built by Riyan Ghouri. I answer questions about ethical hacking and coding."),
+    ("Introduce yourself.",
+     "Hi, I'm rg-1, an AI assistant built by Riyan Ghouri. I help with ethical hacking and coding, especially JavaScript, TypeScript, React and Next.js."),
+    ("Tell me about yourself.",
+     "I'm rg-1, an AI assistant built by Riyan Ghouri. I was trained to help with ethical hacking and coding."),
+    ("What is rg-1?",
+     "rg-1 is me, an AI assistant built by Riyan Ghouri. I help with ethical hacking and coding."),
+    ("What is your name and who built you?",
+     "My name is rg-1, and I was built by Riyan Ghouri."),
+]
 
 
 def build_mixed(download_dir):
@@ -112,10 +152,19 @@ def build_mixed(download_dir):
             mixed.append({"conversations": conv})
             n_fe += 1
 
+    # identity: the model's own name (rg-1)
+    n_id = 0
+    for q, a in IDENTITY:
+        mixed.append({"conversations": [
+            {"from": "human", "value": q},
+            {"from": "gpt", "value": a},
+        ]})
+        n_id += 1
+
     random.seed(42)
     random.shuffle(mixed)
-    log("mixed dataset: %d total (hacking %d, codealpaca %d, frontend %d)"
-        % (len(mixed), n_hack, n_ca, n_fe))
+    log("mixed dataset: %d total (hacking %d, codealpaca %d, frontend %d, identity %d)"
+        % (len(mixed), n_hack, n_ca, n_fe, n_id))
     return mixed
 
 
