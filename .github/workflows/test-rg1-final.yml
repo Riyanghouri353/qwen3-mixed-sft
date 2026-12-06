@@ -1,0 +1,45 @@
+name: Test rg-1-final on CPU
+
+# One-off personal test: load the rg-1-final LoRA adapter (finished model, step 1288) on the
+# FP16/BF16 Qwen3-4B base with transformers/peft on CPU and ask it 10
+# questions. No training, no GPU. Runs on push of this file/script, or
+# manually via workflow_dispatch.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/test-rg1-final.yml
+      - test-rg1-final.py
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Show disk space
+        run: df -h
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir transformers peft accelerate safetensors huggingface_hub
+
+      - name: Ask rg-1-final the 10 questions
+        run: python test-rg1-final.py
+
+      - name: Upload answers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rg1-final-answers
+          path: answers.txt
+          if-no-files-found: warn
