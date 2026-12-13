@@ -60,6 +60,17 @@ TRAIN_SCRIPT_URL = (
     "examples/text_to_image/train_text_to_image_lora.py"
 )
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+LOG_PATH = os.path.join(OUTPUT_DIR, "train.log")
+
+
+def log_line(text=""):
+    print(text, flush=True)
+    try:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(str(text) + "\n")
+    except Exception:
+        pass
 
 
 def run(cmd, redact=()):
@@ -67,8 +78,15 @@ def run(cmd, redact=()):
     for secret in redact:
         if secret:
             shown = shown.replace(secret, "***")
-    print(f"$ {shown}", flush=True)
-    subprocess.run(cmd, check=True)
+    log_line(f"$ {shown}")
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        log_line(line.rstrip())
+    proc.wait()
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 
 def github_token():
@@ -87,7 +105,7 @@ def clone_github_dataset():
     if re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         repo = f"https://github.com/{repo}.git"
     if not repo.startswith("https://github.com/"):
-        print("GITHUB_REPO_URL must be https://github.com/owner/repo "
+        log_line("GITHUB_REPO_URL must be https://github.com/owner/repo "
               "or owner/repo.")
         sys.exit(3)
     if not repo.endswith(".git"):
@@ -102,7 +120,7 @@ def clone_github_dataset():
 
     if os.path.isdir(CLONE_DIR):
         shutil.rmtree(CLONE_DIR)
-    print("cloning dataset repo inside Colab (filenames not printed)...",
+    log_line("cloning dataset repo inside Colab (filenames not printed)...",
           flush=True)
     run(["git", "clone", "--depth", "1", "--branch", GITHUB_BRANCH,
          clone_url, CLONE_DIR], redact=(token,))
@@ -112,7 +130,7 @@ def clone_github_dataset():
         source_dir = os.path.normpath(os.path.join(CLONE_DIR, GITHUB_SUBDIR))
         if not source_dir.startswith(CLONE_DIR) or \
                 not os.path.isdir(source_dir):
-            print("GITHUB_SUBDIR not found inside the repo.")
+            log_line("GITHUB_SUBDIR not found inside the repo.")
             sys.exit(3)
     return source_dir
 
@@ -141,8 +159,8 @@ def prepare_dataset(source_dir, private_mode):
         images = images[:MAX_IMAGES]
 
     if len(images) == 0 or (len(images) < 10 and MAX_IMAGES == 0):
-        print(f"ONLY {len(images)} IMAGES FOUND in the dataset source.")
-        print("Add at least 20 good images of the same style/subject, "
+        log_line(f"ONLY {len(images)} IMAGES FOUND in the dataset source.")
+        log_line("Add at least 20 good images of the same style/subject, "
               "then re-run.")
         sys.exit(3)
 
@@ -175,7 +193,7 @@ def prepare_dataset(source_dir, private_mode):
         for row in rows:
             f.write(json.dumps(row) + "\n")
 
-    print(f"dataset ready: {len(rows)} images, trigger word: {TRIGGER}",
+    log_line(f"dataset ready: {len(rows)} images, trigger word: {TRIGGER}",
           flush=True)
     return len(rows)
 
@@ -197,7 +215,7 @@ def main():
     except ImportError:
         torch = None
     if torch is not None and not torch.cuda.is_available():
-        print("NO GPU: connect a Colab T4 GPU runtime first. "
+        log_line("NO GPU: connect a Colab T4 GPU runtime first. "
               "Do not train this on CPU.")
         sys.exit(2)
 
@@ -207,8 +225,8 @@ def main():
     else:
         if not os.path.isdir(DATASET_DIR):
             os.makedirs(DATASET_DIR, exist_ok=True)
-            print(f"DATASET FOLDER CREATED: {DATASET_DIR}")
-            print("Put 20-100 training images there, then re-run.")
+            log_line(f"DATASET FOLDER CREATED: {DATASET_DIR}")
+            log_line("Put 20-100 training images there, then re-run.")
             sys.exit(3)
         source_dir = DATASET_DIR
 
@@ -220,12 +238,12 @@ def main():
              "diffusers", "transformers", "accelerate", "peft", "datasets",
              "bitsandbytes", "safetensors", "tensorboard"])
 
-        print(f"downloading trainer: {TRAIN_SCRIPT_URL}", flush=True)
+        log_line(f"downloading trainer: {TRAIN_SCRIPT_URL}", flush=True)
         urllib.request.urlretrieve(TRAIN_SCRIPT_URL, TRAIN_SCRIPT)
 
         cmd = [
-            sys.executable, TRAIN_SCRIPT,
-            "--pretrained_model_name_or_path=runwayml/stable-diffusion-v1-5",
+            sys.executable, "-u", TRAIN_SCRIPT,
+            "--pretrained_model_name_or_path=stable-diffusion-v1-5/stable-diffusion-v1-5",
             f"--train_data_dir={PREPARED_DIR}",
             "--caption_column=text",
             "--resolution=512",
@@ -249,7 +267,7 @@ def main():
         ]
         resume = latest_checkpoint()
         if resume:
-            print(f"resuming from checkpoint: {os.path.basename(resume)}",
+            log_line(f"resuming from checkpoint: {os.path.basename(resume)}",
                   flush=True)
             cmd.append(f"--resume_from_checkpoint={resume}")
         if VALIDATION_PROMPT:
@@ -264,8 +282,8 @@ def main():
         shutil.rmtree(PREPARED_DIR, ignore_errors=True)
         shutil.rmtree(CLONE_DIR, ignore_errors=True)
 
-    print(f"DONE image LoRA saved to {OUTPUT_DIR}", flush=True)
-    print(f"Use the trigger word '{TRIGGER}' in prompts to activate it.",
+    log_line(f"DONE image LoRA saved to {OUTPUT_DIR}", flush=True)
+    log_line(f"Use the trigger word '{TRIGGER}' in prompts to activate it.",
           flush=True)
 
 
