@@ -63,7 +63,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 LOG_PATH = os.path.join(OUTPUT_DIR, "train.log")
 
 
-def log_line(text=""):
+def log_line(text="", **_kwargs):
     print(text, flush=True)
     try:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
