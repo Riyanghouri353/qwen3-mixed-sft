@@ -30,6 +30,7 @@ Environment overrides:
     VALIDATION_PROMPT  unset by default (no validation images generated)
 """
 
+import glob
 import json
 import os
 import re
@@ -173,6 +174,17 @@ def prepare_dataset(source_dir, private_mode):
     return len(rows)
 
 
+def latest_checkpoint():
+    checkpoints = []
+    for path in glob.glob(os.path.join(OUTPUT_DIR, "checkpoint-*")):
+        suffix = os.path.basename(path).rsplit("-", 1)[-1]
+        if suffix.isdigit():
+            checkpoints.append((int(suffix), path))
+    if not checkpoints:
+        return ""
+    return max(checkpoints)[1]
+
+
 def main():
     try:
         import torch
@@ -229,6 +241,11 @@ def main():
             "--checkpointing_steps=200",
             "--report_to=tensorboard",
         ]
+        resume = latest_checkpoint()
+        if resume:
+            print(f"resuming from checkpoint: {os.path.basename(resume)}",
+                  flush=True)
+            cmd.append(f"--resume_from_checkpoint={resume}")
         if VALIDATION_PROMPT:
             cmd += [
                 f"--validation_prompt={VALIDATION_PROMPT}",
