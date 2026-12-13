@@ -56,7 +56,7 @@ PREPARED_DIR = "/content/rg-image-dataset-prepared"
 CLONE_DIR = "/content/rg-image-github-dataset"
 TRAIN_SCRIPT = "/content/train_text_to_image_lora.py"
 TRAIN_SCRIPT_URL = (
-    "https://raw.githubusercontent.com/huggingface/diffusers/main/"
+    "https://raw.githubusercontent.com/huggingface/diffusers/v0.43.0/"
     "examples/text_to_image/train_text_to_image_lora.py"
 )
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
