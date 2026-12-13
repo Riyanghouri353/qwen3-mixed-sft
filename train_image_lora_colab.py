@@ -50,6 +50,7 @@ OUTPUT_DIR = os.environ.get(
     "OUTPUT_DIR", "/content/drive/MyDrive/rg-image-lora")
 MAX_TRAIN_STEPS = os.environ.get("MAX_TRAIN_STEPS", "1200")
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES", "0") or "0")
+GRAD_ACCUM = os.environ.get("GRAD_ACCUM", "4")
 VALIDATION_PROMPT = os.environ.get("VALIDATION_PROMPT", "").strip()
 PREPARED_DIR = "/content/rg-image-dataset-prepared"
 CLONE_DIR = "/content/rg-image-github-dataset"
@@ -230,7 +231,7 @@ def main():
             "--resolution=512",
             "--center_crop",
             "--train_batch_size=1",
-            "--gradient_accumulation_steps=4",
+            f"--gradient_accumulation_steps={GRAD_ACCUM}",
             "--gradient_checkpointing",
             f"--max_train_steps={MAX_TRAIN_STEPS}",
             "--learning_rate=1e-4",
