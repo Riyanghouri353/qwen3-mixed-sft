@@ -27,6 +27,7 @@ Environment overrides:
     GITHUB_SUBDIR      folder inside the repo holding the images (optional)
     OUTPUT_DIR         default: /content/drive/MyDrive/rg-image-lora
     MAX_TRAIN_STEPS    default: 1200
+    MAX_IMAGES         default: 0 (all images); set 5 for a small test
     VALIDATION_PROMPT  unset by default (no validation images generated)
 """
 
@@ -48,6 +49,7 @@ GITHUB_SUBDIR = os.environ.get("GITHUB_SUBDIR", "").strip().strip("/")
 OUTPUT_DIR = os.environ.get(
     "OUTPUT_DIR", "/content/drive/MyDrive/rg-image-lora")
 MAX_TRAIN_STEPS = os.environ.get("MAX_TRAIN_STEPS", "1200")
+MAX_IMAGES = int(os.environ.get("MAX_IMAGES", "0") or "0")
 VALIDATION_PROMPT = os.environ.get("VALIDATION_PROMPT", "").strip()
 PREPARED_DIR = "/content/rg-image-dataset-prepared"
 CLONE_DIR = "/content/rg-image-github-dataset"
@@ -134,7 +136,10 @@ def prepare_dataset(source_dir, private_mode):
             if os.path.splitext(name)[1].lower() in IMAGE_EXTS:
                 images.append(os.path.join(root, name))
 
-    if len(images) < 10:
+    if MAX_IMAGES > 0:
+        images = images[:MAX_IMAGES]
+
+    if len(images) == 0 or (len(images) < 10 and MAX_IMAGES == 0):
         print(f"ONLY {len(images)} IMAGES FOUND in the dataset source.")
         print("Add at least 20 good images of the same style/subject, "
               "then re-run.")
