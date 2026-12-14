@@ -238,7 +238,8 @@ def main():
              "--no-deps", "diffusers==0.43.0"])
         run([sys.executable, "-m", "pip", "install", "-q",
              "accelerate", "peft", "datasets",
-             "bitsandbytes", "safetensors", "tensorboard"])
+             "bitsandbytes", "safetensors", "tensorboard",
+             "huggingface_hub>=0.34", "torchao>=0.15"])
 
         log_line(f"downloading trainer: {TRAIN_SCRIPT_URL}", flush=True)
         urllib.request.urlretrieve(TRAIN_SCRIPT_URL, TRAIN_SCRIPT)
