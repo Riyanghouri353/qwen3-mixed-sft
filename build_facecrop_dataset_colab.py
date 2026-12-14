@@ -8,8 +8,10 @@ Output (Drive): rg-face-body-dataset/ with image+caption pairs:
 """
 import os, subprocess, sys, shutil, glob
 
+print("installing opencv/pillow...", flush=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q",
                 "opencv-python-headless", "pillow"], check=True)
+print("imports ok", flush=True)
 
 import cv2
 from PIL import Image
@@ -21,9 +23,14 @@ SIZE = int(os.environ.get("SIZE", "768"))
 
 src = "/content/facecrop-src"
 shutil.rmtree(src, ignore_errors=True)
-subprocess.run(["git", "clone", "--depth", "1", "--branch", BRANCH,
-                f"https://github.com/{REPO}.git", src], check=True,
-               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print("cloning source repo...", flush=True)
+r = subprocess.run(["git", "clone", "--depth", "1", "--branch", BRANCH,
+                    f"https://github.com/{REPO}.git", src],
+                   capture_output=True, text=True)
+if r.returncode != 0:
+    print("CLONE FAILED:", (r.stderr or "")[-500:], flush=True)
+    sys.exit(3)
+print("clone ok", flush=True)
 
 exts = ("*.jpg", "*.jpeg", "*.png", "*.webp", "*.bmp")
 files = []
@@ -74,7 +81,10 @@ for i, f in enumerate(files):
         "rgstyle woman, body close-up, pose, studio light")
     n_torso += 1
     # face crop via Haar detection on grayscale
-    gray = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2GRAY)
+    mat = cv2.imread(f)
+    if mat is None:
+        continue
+    gray = cv2.cvtColor(mat, cv2.COLOR_BGR2GRAY)
     faces = cascade.detectMultiScale(gray, scaleFactor=1.1,
                                      minNeighbors=5, minSize=(40, 40))
     if len(faces) == 0:
