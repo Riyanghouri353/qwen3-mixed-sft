@@ -48,7 +48,7 @@ def save_square(img, path):
                     (w + side) // 2, (h + side) // 2))
     img.resize((SIZE, SIZE), Image.LANCZOS).save(path, quality=95)
 
-n_face = n_body = n_half = n_skip = 0
+n_face = n_body = n_half = n_torso = n_skip = 0
 for i, f in enumerate(files):
     try:
         pil = Image.open(f).convert("RGB")
@@ -67,6 +67,12 @@ for i, f in enumerate(files):
     open(os.path.join(OUT, f"half_{i:03d}.txt"), "w").write(
         "rgstyle woman, half body portrait, studio light")
     n_half += 1
+    # body close-up: torso/pose crop (middle band)
+    torso = pil.crop((0, int(h * 0.18), w, int(h * 0.88)))
+    save_square(torso, os.path.join(OUT, f"torso_{i:03d}.jpg"))
+    open(os.path.join(OUT, f"torso_{i:03d}.txt"), "w").write(
+        "rgstyle woman, body close-up, pose, studio light")
+    n_torso += 1
     # face crop via Haar detection on grayscale
     gray = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2GRAY)
     faces = cascade.detectMultiScale(gray, scaleFactor=1.1,
@@ -87,5 +93,5 @@ for i, f in enumerate(files):
     n_face += 1
 
 shutil.rmtree(src, ignore_errors=True)
-print(f"DONE dataset: face={n_face} half={n_half} body={n_body} "
-      f"total={n_face + n_half + n_body} skipped={n_skip} -> {OUT}", flush=True)
+print(f"DONE dataset: face={n_face} half={n_half} torso={n_torso} body={n_body} "
+      f"total={n_face + n_half + n_torso + n_body} skipped={n_skip} -> {OUT}", flush=True)
