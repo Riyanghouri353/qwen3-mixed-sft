@@ -235,7 +235,8 @@ def main():
         os.makedirs(OUTPUT_DIR, exist_ok=True)
 
         run([sys.executable, "-m", "pip", "install", "-q", "-U",
-             "diffusers==0.43.0", "transformers==4.56.2", "tokenizers==0.22.1",
+             "--no-deps", "diffusers==0.43.0"])
+        run([sys.executable, "-m", "pip", "install", "-q",
              "accelerate", "peft", "datasets",
              "bitsandbytes", "safetensors", "tensorboard"])
 
