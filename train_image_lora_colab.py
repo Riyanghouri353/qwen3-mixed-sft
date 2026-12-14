@@ -235,7 +235,8 @@ def main():
         os.makedirs(OUTPUT_DIR, exist_ok=True)
 
         run([sys.executable, "-m", "pip", "install", "-q", "-U",
-             "diffusers==0.43.0", "transformers<5", "accelerate", "peft", "datasets",
+             "diffusers==0.43.0", "transformers==4.56.2", "tokenizers==0.22.1",
+             "accelerate", "peft", "datasets",
              "bitsandbytes", "safetensors", "tensorboard"])
 
         log_line(f"downloading trainer: {TRAIN_SCRIPT_URL}", flush=True)
